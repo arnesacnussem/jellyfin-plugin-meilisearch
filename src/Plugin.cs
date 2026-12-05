@@ -77,10 +77,12 @@ public class Plugin : BasePlugin<Config>, IHasWebPages
         var config = (Config)configuration;
         // Typo tolerance is an index setting, applied on connecting and to every rebuilt index. Reloading applies it
         // in turn with any reindex already running, which would otherwise swap in an index with the old setting.
+        // Item links are part of the documents, so a new Jellyfin address takes a reindex too.
         var skipReload = Configuration.Url == config.Url
                          && Configuration.ApiKey == config.ApiKey
                          && Configuration.IndexName == config.IndexName
-                         && Configuration.GetEffectiveMinWordSizesForTypos() == config.GetEffectiveMinWordSizesForTypos();
+                         && Configuration.GetEffectiveMinWordSizesForTypos() == config.GetEffectiveMinWordSizesForTypos()
+                         && Configuration.GetItemLinkBaseUrl() == config.GetItemLinkBaseUrl();
 
         lock (_configurationLock)
         {

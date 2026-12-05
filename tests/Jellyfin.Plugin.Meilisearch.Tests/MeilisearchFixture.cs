@@ -71,8 +71,7 @@ public sealed class MeilisearchFixture : IAsyncLifetime
     public async Task<MeilisearchClientHolder> ConnectAsync(
         string indexName, string apiKey = MasterKey, Action<Config>? configure = null)
     {
-        // The server name is only used without an index name.
-        var holder = new MeilisearchClientHolder(NullLogger<MeilisearchClientHolder>.Instance, null!);
+        var holder = new MeilisearchClientHolder(NullLogger<MeilisearchClientHolder>.Instance, TestServerHost.Create());
         var config = new Config { Url = Url, ApiKey = apiKey, IndexName = indexName };
         configure?.Invoke(config);
         await holder.Set(config);
