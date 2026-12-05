@@ -1,7 +1,9 @@
+using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 using Jellyfin.Database.Implementations.Entities;
 using Meilisearch;
 using Meilisearch.QueryParameters;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Jellyfin.Plugin.Meilisearch.Tests;
 
@@ -173,6 +175,41 @@ public sealed class IndexerIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpdateDuringReindex_ItemThatBecameMissing_IsNotWrittenBack()
+    {
+        var indexer = new PausingIndexer(_database, _holder);
+        var reindex = indexer.Index();
+        await indexer.ReadAllItems.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // The reindex has read the movie; it now becomes missing, and its update goes to the old index.
+        _database.MakeVirtual(_movie);
+        await indexer.Update([_movie.Id]);
+        indexer.Resume.SetResult();
+        await reindex;
+        await _meilisearch.WaitForTasksAsync();
+
+        Assert.Equal(Ids(_library, _person), await DocumentIds());
+    }
+
+    [Fact]
+    public async Task UpdateDuringReindex_IsNotOverwrittenByTheOlderRead()
+    {
+        var indexer = new PausingIndexer(_database, _holder);
+        var reindex = indexer.Index();
+        await indexer.ReadAllItems.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        _database.Rename(_movie, "The Matrix (1999)");
+        await indexer.Update([_movie.Id]);
+        indexer.Resume.SetResult();
+        await reindex;
+        await _meilisearch.WaitForTasksAsync();
+
+        var movie = await _meilisearch.Client.Index(_indexName).GetDocumentAsync<Document>(
+            _movie.Id.ToString(), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("The Matrix (1999)", movie.Name);
+    }
+
+    [Fact]
     public async Task Remove_DeletesDocuments()
     {
         await _indexer.Index();
@@ -199,6 +236,31 @@ public sealed class IndexerIntegrationTests : IAsyncLifetime
         var documents = await _meilisearch.Client.Index(_indexName).GetDocumentsAsync<Document>(
             new DocumentsQuery { Limit = 1000 }, TestContext.Current.CancellationToken);
         return [.. documents.Results.Select(d => d.Guid).Order()];
+    }
+
+    /// <summary>
+    /// Pauses a full reindex right after it has read every item, until <see cref="Resume"/> is set.
+    /// </summary>
+    private sealed class PausingIndexer(TestDatabase database, MeilisearchClientHolder holder)
+        : EfCoreIndexer(database.Provider, holder, NullLogger<EfCoreIndexer>.Instance)
+    {
+        public TaskCompletionSource ReadAllItems { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override TimeSpan TaskPollInterval => TimeSpan.FromMilliseconds(20);
+
+        protected override async Task<ImmutableList<MeilisearchItem>> GetItems(
+            IReadOnlySet<string> includedTypes, IReadOnlyCollection<Guid>? ids = null)
+        {
+            var items = await base.GetItems(includedTypes, ids);
+            if (ids == null)
+            {
+                ReadAllItems.TrySetResult();
+                await Resume.Task;
+            }
+
+            return items;
+        }
     }
 
     private sealed class Document
