@@ -86,6 +86,12 @@ public sealed class TestDatabase : IDisposable
         context.BaseItems.Where(i => i.Id == item.Id).ExecuteUpdate(s => s.SetProperty(i => i.Name, name));
     }
 
+    public void MakeVirtual(BaseItemEntity item)
+    {
+        using var context = CreateContext();
+        context.BaseItems.Where(i => i.Id == item.Id).ExecuteUpdate(s => s.SetProperty(i => i.IsVirtualItem, true));
+    }
+
     public void Dispose() => _connection.Dispose();
 
     private sealed class ContextFactory(Func<JellyfinDbContext> create) : IDbContextFactory<JellyfinDbContext>

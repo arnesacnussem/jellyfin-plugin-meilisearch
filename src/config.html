@@ -117,6 +117,23 @@
                         is left, Jellyfin searches its own database. Needs Meilisearch 1.9 or newer.
                     </div>
                 </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="MinWordSizeForOneTypo">Shortest word with one typo</label>
+                    <input id="MinWordSizeForOneTypo" is="emby-input" name="MinWordSizeForOneTypo" type="number" min="1" max="255" step="1" required/>
+                    <div class="fieldDescription">
+                        Words with at least this many letters still match with one typo. Lower it to 3 or 4 so typos in
+                        short words, such as "hary", still find a match. Meilisearch's default is 5. Saving a change
+                        reindexes.
+                    </div>
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="MinWordSizeForTwoTypos">Shortest word with two typos</label>
+                    <input id="MinWordSizeForTwoTypos" is="emby-input" name="MinWordSizeForTwoTypos" type="number" min="1" max="255" step="1" required/>
+                    <div class="fieldDescription">
+                        Words with at least this many letters still match with two typos. Meilisearch's default is 9;
+                        a value below the one-typo setting counts as that setting. Saving a change reindexes.
+                    </div>
+                </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label class="emby-checkbox-label">
                         <input id="Debug" is="emby-checkbox" name="Debug" type="checkbox"/>
@@ -188,6 +205,8 @@
                         document.querySelector('#SearchPeopleByNameOnly').checked = config.SearchPeopleByNameOnly;
                         document.querySelector('#SearchTimeoutSeconds').value = config.SearchTimeoutSeconds;
                         document.querySelector('#MinimumRankingScore').value = config.MinimumRankingScore;
+                        document.querySelector('#MinWordSizeForOneTypo').value = config.MinWordSizeForOneTypo;
+                        document.querySelector('#MinWordSizeForTwoTypos').value = config.MinWordSizeForTwoTypos;
                         Dashboard.hideLoadingMsg();
                     });
                     updateStatus('status');
@@ -207,6 +226,8 @@
                         // and the browser tells the admin why.
                         config.SearchTimeoutSeconds = parseInt(document.querySelector('#SearchTimeoutSeconds').value, 10);
                         config.MinimumRankingScore = parseInt(document.querySelector('#MinimumRankingScore').value, 10);
+                        config.MinWordSizeForOneTypo = parseInt(document.querySelector('#MinWordSizeForOneTypo').value, 10);
+                        config.MinWordSizeForTwoTypos = parseInt(document.querySelector('#MinWordSizeForTwoTypos').value, 10);
                         ApiClient.updatePluginConfiguration(id, config).then(result => {
                             Dashboard.processPluginConfigurationUpdateResult(result);
                         });

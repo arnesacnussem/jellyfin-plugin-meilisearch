@@ -152,10 +152,13 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
     }
 
     /// <summary>
-    /// Enqueues the plugin's index settings. Returns the enqueued tasks so callers can wait for them.
+    /// Enqueues the plugin's index settings, with the typo tolerance of the configuration last connected with.
+    /// Returns the enqueued tasks so callers can wait for them. All settings are applied every time, since a rebuilt
+    /// index starts with none of them.
     /// </summary>
-    public static async Task<IReadOnlyList<TaskInfo>> ApplySettingsAsync(Index index)
+    public async Task<IReadOnlyList<TaskInfo>> ApplySettingsAsync(Index index)
     {
+        var (oneTypo, twoTypos) = (_lastConfiguration ?? new Config()).GetEffectiveMinWordSizesForTypos();
         return
         [
             await index.UpdateFilterableAttributesAsync(
@@ -172,7 +175,11 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
                     "words", "typo", "proximity", "attribute", "sort", "exactness", "communityRating:desc",
                     "criticRating:desc"
                 ]
-            )
+            ),
+            await index.UpdateTypoToleranceAsync(new TypoTolerance
+            {
+                MinWordSizeForTypos = new TypoTolerance.TypoSize { OneTypo = oneTypo, TwoTypos = twoTypos }
+            })
         ];
     }
 

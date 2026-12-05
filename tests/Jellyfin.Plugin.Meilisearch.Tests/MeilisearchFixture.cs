@@ -68,11 +68,14 @@ public sealed class MeilisearchFixture : IAsyncLifetime
     /// <summary>
     /// Connects the plugin to the test server, the way it connects with a saved configuration.
     /// </summary>
-    public async Task<MeilisearchClientHolder> ConnectAsync(string indexName, string apiKey = MasterKey)
+    public async Task<MeilisearchClientHolder> ConnectAsync(
+        string indexName, string apiKey = MasterKey, Action<Config>? configure = null)
     {
         // The server name is only used without an index name.
         var holder = new MeilisearchClientHolder(NullLogger<MeilisearchClientHolder>.Instance, null!);
-        await holder.Set(new Config { Url = Url, ApiKey = apiKey, IndexName = indexName });
+        var config = new Config { Url = Url, ApiKey = apiKey, IndexName = indexName };
+        configure?.Invoke(config);
+        await holder.Set(config);
         Assert.True(holder.Ok, holder.Status);
         return holder;
     }

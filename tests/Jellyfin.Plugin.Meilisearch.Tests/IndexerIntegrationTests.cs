@@ -61,6 +61,29 @@ public sealed class IndexerIntegrationTests : IAsyncLifetime
         Assert.Contains("ancestorIds", filterable);
         Assert.Contains("mediaType", filterable);
         Assert.Contains("type", filterable);
+
+        var typoTolerance = await _meilisearch.Client.Index(_indexName).GetTypoToleranceAsync(
+            TestContext.Current.CancellationToken);
+        Assert.Equal(5, typoTolerance.MinWordSizeForTypos.OneTypo);
+        Assert.Equal(9, typoTolerance.MinWordSizeForTypos.TwoTypos);
+    }
+
+    [Fact]
+    public async Task FullReindex_KeepsTheConfiguredTypoTolerance()
+    {
+        // The rebuilt index replaces the live one, so it needs the setting too, not just the index connected to.
+        var holder = await _meilisearch.ConnectAsync(_indexName, configure: c =>
+        {
+            c.MinWordSizeForOneTypo = 3;
+            c.MinWordSizeForTwoTypos = 7;
+        });
+
+        await MeilisearchFixture.CreateIndexer(_database, holder).Index();
+
+        var typoTolerance = await _meilisearch.Client.Index(_indexName).GetTypoToleranceAsync(
+            TestContext.Current.CancellationToken);
+        Assert.Equal(3, typoTolerance.MinWordSizeForTypos.OneTypo);
+        Assert.Equal(7, typoTolerance.MinWordSizeForTypos.TwoTypos);
     }
 
     [Fact]
@@ -133,6 +156,20 @@ public sealed class IndexerIntegrationTests : IAsyncLifetime
         var count = await _indexer.Update([Guid.NewGuid()]);
 
         Assert.Equal(0, count);
+    }
+
+    [Fact]
+    public async Task Update_RemovesItemsThatBecameMissing()
+    {
+        await _indexer.Index();
+        // As when a movie's file is deleted and Jellyfin keeps it as a missing item.
+        _database.MakeVirtual(_movie);
+
+        var count = await _indexer.Update([_movie.Id]);
+        await _meilisearch.WaitForTasksAsync();
+
+        Assert.Equal(0, count);
+        Assert.Equal(Ids(_library, _person), await DocumentIds());
     }
 
     [Fact]

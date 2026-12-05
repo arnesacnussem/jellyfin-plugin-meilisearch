@@ -9,6 +9,11 @@ public class Config : BasePluginConfiguration
     public const int MaxSearchTimeoutSeconds = 60;
     public const int MaxMinimumRankingScore = 99;
 
+    // Meilisearch's own defaults for typoTolerance.minWordSizeForTypos, and the largest value it accepts.
+    public const int DefaultMinWordSizeForOneTypo = 5;
+    public const int DefaultMinWordSizeForTwoTypos = 9;
+    public const int MaxMinWordSizeForTypos = 255;
+
     public Config()
     {
         ApiKey = string.Empty;
@@ -19,6 +24,8 @@ public class Config : BasePluginConfiguration
         SearchPeopleByNameOnly = false;
         SearchTimeoutSeconds = DefaultSearchTimeoutSeconds;
         MinimumRankingScore = 0;
+        MinWordSizeForOneTypo = DefaultMinWordSizeForOneTypo;
+        MinWordSizeForTwoTypos = DefaultMinWordSizeForTwoTypos;
     }
 
     public string ApiKey { get; set; }
@@ -64,6 +71,32 @@ public class Config : BasePluginConfiguration
         MinimumRankingScore > 0
             ? Math.Min(MinimumRankingScore, MaxMinimumRankingScore) / 100m
             : null;
+
+    /// <summary>
+    /// Shortest word, in letters, in which a search term may have one typo and still match. Meilisearch's default is 5,
+    /// so a typo in a shorter word such as "hary" finds nothing.
+    /// </summary>
+    public int MinWordSizeForOneTypo { get; set; }
+
+    /// <summary>
+    /// Shortest word, in letters, in which a search term may have two typos. Meilisearch's default is 9.
+    /// </summary>
+    public int MinWordSizeForTwoTypos { get; set; }
+
+    /// <summary>
+    /// <see cref="MinWordSizeForOneTypo"/> and <see cref="MinWordSizeForTwoTypos"/> as Meilisearch accepts them: each
+    /// from 1 to 255, otherwise its default, and two typos never allowed in shorter words than one.
+    /// </summary>
+    public (int OneTypo, int TwoTypos) GetEffectiveMinWordSizesForTypos()
+    {
+        var oneTypo = MinWordSizeForOneTypo is >= 1 and <= MaxMinWordSizeForTypos
+            ? MinWordSizeForOneTypo
+            : DefaultMinWordSizeForOneTypo;
+        var twoTypos = MinWordSizeForTwoTypos is >= 1 and <= MaxMinWordSizeForTypos
+            ? MinWordSizeForTwoTypos
+            : DefaultMinWordSizeForTwoTypos;
+        return (oneTypo, Math.Max(oneTypo, twoTypos));
+    }
 
     /// <summary>
     /// Number of items read from the database by the last full reindex. Not shown on the config page.
