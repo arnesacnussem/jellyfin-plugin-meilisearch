@@ -129,6 +129,7 @@ public class MeilisearchSearchProvider : IExternalSearchProvider
             AttributesToRetrieve = ["guid"],
             ShowRankingScore = true,
             MatchingStrategy = matchingStrategy,
+            RankingScoreThreshold = Plugin.Instance?.Configuration.GetRankingScoreThreshold(),
         };
 
         // Searches take milliseconds. Without a limit, a Meilisearch that is down or stuck holds every search for the

@@ -7,6 +7,7 @@ public class Config : BasePluginConfiguration
     public const int DefaultSearchTimeoutSeconds = 5;
     public const int MinSearchTimeoutSeconds = 1;
     public const int MaxSearchTimeoutSeconds = 60;
+    public const int MaxMinimumRankingScore = 99;
 
     public Config()
     {
@@ -17,6 +18,7 @@ public class Config : BasePluginConfiguration
         MatchingStrategy = "last";
         SearchPeopleByNameOnly = false;
         SearchTimeoutSeconds = DefaultSearchTimeoutSeconds;
+        MinimumRankingScore = 0;
     }
 
     public string ApiKey { get; set; }
@@ -48,6 +50,20 @@ public class Config : BasePluginConfiguration
         SearchTimeoutSeconds is >= MinSearchTimeoutSeconds and <= MaxSearchTimeoutSeconds
             ? SearchTimeoutSeconds
             : DefaultSearchTimeoutSeconds;
+
+    /// <summary>
+    /// Hits ranked below this score (0 to 99) are left out. 0 keeps all.
+    /// </summary>
+    public int MinimumRankingScore { get; set; }
+
+    /// <summary>
+    /// <see cref="MinimumRankingScore"/> capped at <see cref="MaxMinimumRankingScore"/>, as a Meilisearch
+    /// rankingScoreThreshold. Null when it is 0 or less.
+    /// </summary>
+    public decimal? GetRankingScoreThreshold() =>
+        MinimumRankingScore > 0
+            ? Math.Min(MinimumRankingScore, MaxMinimumRankingScore) / 100m
+            : null;
 
     /// <summary>
     /// Number of items read from the database by the last full reindex. Not shown on the config page.
