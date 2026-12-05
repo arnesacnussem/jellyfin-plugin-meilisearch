@@ -188,7 +188,8 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
         {
             var task = clientHolder.Call(async (_, index) =>
             {
-                var stats = await index.GetStatsAsync();
+                using var timeout = MeilisearchClientHolder.CreateRequestTimeout();
+                var stats = await index.GetStatsAsync(timeout.Token);
                 Status["Documents"] = stats.NumberOfDocuments.ToString(CultureInfo.InvariantCulture);
                 Status["IsIndexing"] = stats.IsIndexing.ToString();
             });

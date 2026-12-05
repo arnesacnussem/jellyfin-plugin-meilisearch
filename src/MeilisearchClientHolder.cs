@@ -87,6 +87,13 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
             Client = new MeilisearchClient(url, apiKey);
             _url = url;
             _apiKey = apiKey;
+
+            // A server that drops connections would hold the calls below for the HTTP client's 100 s, so check first.
+            using (var timeout = CreateRequestTimeout())
+            {
+                await Client.HealthAsync(timeout.Token).ConfigureAwait(false);
+            }
+
             Index = await GetIndex(Client, configuration.IndexName).ConfigureAwait(false);
             await UpdateMeilisearchHealthAsync().ConfigureAwait(false);
         }
@@ -253,6 +260,16 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
         }
 
         return Task.Run(() => TryReconnectAsync(reason));
+    }
+
+    /// <summary>
+    /// A timeout for a single quick request, using the search timeout setting.
+    /// </summary>
+    public static CancellationTokenSource CreateRequestTimeout()
+    {
+        var seconds = Plugin.Instance?.Configuration.GetEffectiveSearchTimeoutSeconds()
+                      ?? Config.DefaultSearchTimeoutSeconds;
+        return new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
     }
 
     public static bool IsReconnectable(Exception e)
