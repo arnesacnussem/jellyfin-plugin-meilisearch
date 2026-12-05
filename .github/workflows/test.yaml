@@ -1,0 +1,43 @@
+name: '🧪 Test Plugin'
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request cancels its running tests; pushes to main each finish.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 'Test (Meilisearch ${{ matrix.meilisearch }})'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The current release, and the oldest the plugin still supports (see SwapIndexesAsync).
+        meilisearch:
+          - v1.59.0
+          - v1.12.0
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      # GitHub sets CI, so the Meilisearch tests fail instead of being skipped if Docker does not work.
+      - name: Run Tests
+        env:
+          MEILISEARCH_IMAGE: 'getmeili/meilisearch:${{ matrix.meilisearch }}'
+        run: dotnet test --project tests/Jellyfin.Plugin.Meilisearch.Tests

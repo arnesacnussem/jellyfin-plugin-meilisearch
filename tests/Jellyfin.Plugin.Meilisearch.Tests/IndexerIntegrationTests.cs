@@ -1,0 +1,175 @@
+using System.Text.Json.Serialization;
+using Jellyfin.Database.Implementations.Entities;
+using Meilisearch;
+using Meilisearch.QueryParameters;
+
+namespace Jellyfin.Plugin.Meilisearch.Tests;
+
+/// <summary>
+/// Full reindexes, updates and removals against a real Meilisearch server.
+/// </summary>
+[Collection("Meilisearch")]
+public sealed class IndexerIntegrationTests : IAsyncLifetime
+{
+    private readonly MeilisearchFixture _meilisearch;
+    private readonly TestDatabase _database = new();
+    private readonly string _indexName = MeilisearchFixture.NewIndexName();
+    private readonly BaseItemEntity _library;
+    private readonly BaseItemEntity _movie;
+    private readonly BaseItemEntity _person;
+    private MeilisearchClientHolder _holder = null!;
+    private EfCoreIndexer _indexer = null!;
+
+    public IndexerIntegrationTests(MeilisearchFixture meilisearch)
+    {
+        _meilisearch = meilisearch;
+        _library = _database.Add("CollectionFolder", "Movies");
+        _movie = _database.Add("Movie", "The Matrix", _library, "Video");
+        _person = _database.Add("Person", "Keanu Reeves");
+    }
+
+    public async ValueTask InitializeAsync()
+    {
+        _meilisearch.SkipIfUnavailable();
+        _holder = await _meilisearch.ConnectAsync(_indexName);
+        _indexer = MeilisearchFixture.CreateIndexer(_database, _holder);
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _database.Dispose();
+        return ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task FullReindex_WritesEveryItem()
+    {
+        await _indexer.Index();
+
+        Assert.Equal(Ids(_library, _movie, _person), await DocumentIds());
+        Assert.Equal("3", _indexer.Status["Items"]);
+        Assert.Equal("3", _indexer.Status["Documents"]);
+    }
+
+    [Fact]
+    public async Task FullReindex_AppliesTheIndexSettings()
+    {
+        await _indexer.Index();
+
+        var filterable = (await _meilisearch.Client.Index(_indexName).GetFilterableAttributesAsync(
+            TestContext.Current.CancellationToken)).Select(a => a.Attribute).ToList();
+        Assert.Contains("ancestorIds", filterable);
+        Assert.Contains("mediaType", filterable);
+        Assert.Contains("type", filterable);
+    }
+
+    [Fact]
+    public async Task FullReindex_RemovesDocumentsOfDeletedItems()
+    {
+        await _indexer.Index();
+        _database.Remove(_movie);
+
+        await _indexer.Index();
+
+        Assert.Equal(Ids(_library, _person), await DocumentIds());
+    }
+
+    [Fact]
+    public async Task FullReindex_LeavesNoTemporaryIndex()
+    {
+        await _indexer.Index();
+        await _meilisearch.WaitForTasksAsync();
+
+        var error = await Assert.ThrowsAsync<MeilisearchApiError>(() =>
+            _meilisearch.Client.GetIndexAsync(_indexName + "_rebuild", TestContext.Current.CancellationToken));
+        Assert.Equal("index_not_found", error.Code);
+    }
+
+    [Fact]
+    public async Task FullReindex_WithoutIndexActions_AddsWithoutRemoving()
+    {
+        // A key that may write documents and settings, but not create, delete or swap indexes.
+        var key = await _meilisearch.Client.CreateKeyAsync(new Key
+        {
+            Actions = [KeyAction.DocumentsAll, KeyAction.SettingsAll, KeyAction.IndexesGet, KeyAction.TasksGet,
+                KeyAction.Search, KeyAction.StatsGet],
+            Indexes = [_indexName],
+            ExpiresAt = null
+        }, TestContext.Current.CancellationToken);
+        await _indexer.Index();
+        _database.Remove(_movie);
+        var newMovie = _database.Add("Movie", "The Matrix Reloaded", _library, "Video");
+
+        // KeyUid holds the key itself (the "key" field); Uid is its id.
+        var restricted = await _meilisearch.ConnectAsync(_indexName, key.KeyUid);
+        await MeilisearchFixture.CreateIndexer(_database, restricted).Index();
+
+        // The new item is indexed; the deleted one stays until a rebuild is possible.
+        Assert.Equal(Ids(_library, _movie, _person, newMovie), await DocumentIds());
+    }
+
+    [Fact]
+    public async Task Update_IndexesChangedAndNewItems()
+    {
+        await _indexer.Index();
+        _database.Rename(_movie, "The Matrix (1999)");
+        var newMovie = _database.Add("Movie", "The Matrix Reloaded", _library, "Video");
+
+        var count = await _indexer.Update([_movie.Id, newMovie.Id]);
+        await _meilisearch.WaitForTasksAsync();
+
+        Assert.Equal(2, count);
+        Assert.Equal(Ids(_library, _movie, _person, newMovie), await DocumentIds());
+        var renamed = await _meilisearch.Client.Index(_indexName).GetDocumentAsync<Document>(
+            _movie.Id.ToString(), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("The Matrix (1999)", renamed.Name);
+    }
+
+    [Fact]
+    public async Task Update_SkipsItemsThatAreNotInTheDatabase()
+    {
+        await _indexer.Index();
+
+        var count = await _indexer.Update([Guid.NewGuid()]);
+
+        Assert.Equal(0, count);
+    }
+
+    [Fact]
+    public async Task Remove_DeletesDocuments()
+    {
+        await _indexer.Index();
+
+        await _indexer.Remove([_movie.Id.ToString()]);
+        await _meilisearch.WaitForTasksAsync();
+
+        Assert.Equal(Ids(_library, _person), await DocumentIds());
+    }
+
+    [Fact]
+    public async Task Changes_FailWhenNotConnected()
+    {
+        _holder.Unset();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _indexer.Update([_movie.Id]));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _indexer.Remove([_movie.Id.ToString()]));
+    }
+
+    private static string[] Ids(params BaseItemEntity[] items) => [.. items.Select(i => i.Id.ToString()).Order()];
+
+    private async Task<string[]> DocumentIds()
+    {
+        var documents = await _meilisearch.Client.Index(_indexName).GetDocumentsAsync<Document>(
+            new DocumentsQuery { Limit = 1000 }, TestContext.Current.CancellationToken);
+        return [.. documents.Results.Select(d => d.Guid).Order()];
+    }
+
+    private sealed class Document
+    {
+        [JsonPropertyName("guid")]
+        public string Guid { get; set; } = string.Empty;
+
+        [JsonPropertyName("name")]
+        public string? Name { get; set; }
+    }
+}

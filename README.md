@@ -109,6 +109,18 @@ has changed over time: on Jellyfin 10.11 it used an `IItemRepository` decorator 
 
 ---
 
+### Running the tests
+
+```shell
+dotnet test --project tests/Jellyfin.Plugin.Meilisearch.Tests
+```
+
+Tests that need a Meilisearch server start one in Docker (`getmeili/meilisearch`, through Testcontainers). Without
+Docker they are skipped, except when the `CI` environment variable is set, where they fail instead. To test another
+Meilisearch version, set `MEILISEARCH_IMAGE`, for example `getmeili/meilisearch:v1.12.0`.
+
+---
+
 ###
 
 I've seen JellySearch, which is a wonderful project, but I don't really like setting up a reverse proxy or any of that hassle.

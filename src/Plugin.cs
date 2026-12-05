@@ -50,16 +50,8 @@ public class Plugin : BasePlugin<Config>, IHasWebPages
         Indexer = indexer;
         Instance = this;
 
-        ReloadMeilisearch += (_, _) =>
-        {
-            logger.LogInformation("Configuration changed, reloading meilisearch...");
-            TryCreateMeilisearchClient().Wait();
-        };
-
-        hostApplicationLifetime.ApplicationStarted.Register(() => { _ = TryCreateMeilisearchClient(false); });
+        hostApplicationLifetime.ApplicationStarted.Register(() => { _ = TryCreateMeilisearchClient(); });
     }
-
-    private EventHandler<BasePluginConfiguration> ReloadMeilisearch { get; }
 
     public override string Name => "Meilisearch";
     public override Guid Id => Guid.Parse("974395db-b31d-46a2-bc86-ef9aa5ac04dd");
@@ -87,57 +79,95 @@ public class Plugin : BasePlugin<Config>, IHasWebPages
                          && Configuration.ApiKey == config.ApiKey
                          && Configuration.IndexName == config.IndexName;
 
-        // Written by the indexer; the config page posts back whatever value it loaded.
-        config.LastIndexedItemCount = Configuration.LastIndexedItemCount;
-        Configuration = config;
-        SaveConfiguration(Configuration);
+        lock (_configurationLock)
+        {
+            // Written by the indexer; the config page posts back whatever value it loaded.
+            config.LastIndexedItemCount = Configuration.LastIndexedItemCount;
+            Configuration = config;
+            SaveConfiguration(Configuration);
+        }
+
         ConfigurationChanged?.Invoke(this, configuration);
         if (!skipReload)
-            ReloadMeilisearch.Invoke(this, configuration);
-    }
-
-    private readonly object _updatingTaskLock = new();
-    private Task? _updatingTask;
-
-    public async Task TryCreateMeilisearchClient(bool join = true)
-    {
-        Task? task;
-        bool startedNew;
-        lock (_updatingTaskLock)
         {
-            startedNew = _updatingTask == null;
-            if (startedNew)
-            {
-                _updatingTask = _TryCreateMeilisearchClient();
-            }
-
-            task = _updatingTask;
-        }
-
-        if (!startedNew)
-        {
-            _logger.LogWarning("Meilisearch client configuration is still updating，skipping");
-            if (join) await task!;
-            return;
-        }
-
-        try
-        {
-            await task!;
-        }
-        finally
-        {
-            lock (_updatingTaskLock)
-            {
-                _updatingTask = null;
-            }
+            // Not awaited: the reload includes a full reindex, which would hold the save request open.
+            _logger.LogInformation("Configuration changed, reloading Meilisearch");
+            _ = TryCreateMeilisearchClient();
         }
     }
 
-    private async Task _TryCreateMeilisearchClient()
+    // Held while the configuration is replaced or the indexer saves its item count, so neither save loses the other.
+    private readonly object _configurationLock = new();
+
+    /// <summary>
+    /// Saves the number of items read by the last full reindex.
+    /// </summary>
+    public void SaveLastIndexedItemCount(int count)
     {
-        await _clientHolder.Set(Configuration);
-        await Indexer.Index();
+        lock (_configurationLock)
+        {
+            if (Configuration.LastIndexedItemCount == count)
+            {
+                return;
+            }
+
+            Configuration.LastIndexedItemCount = count;
+            SaveConfiguration();
+        }
+    }
+
+    private readonly object _reloadLock = new();
+    private Task? _reloadTask;
+    private bool _reloadPending;
+
+    /// <summary>
+    /// Connects to Meilisearch with the current configuration and reindexes. With <paramref name="applyLatest"/>,
+    /// a call made while a reload is running is applied once it has finished, with the configuration as it is
+    /// then; without it, the call only waits for the running reload. The returned task completes after the reloads
+    /// it waits for. Failures are logged, not thrown.
+    /// </summary>
+    public Task TryCreateMeilisearchClient(bool applyLatest = true)
+    {
+        lock (_reloadLock)
+        {
+            if (_reloadTask != null)
+            {
+                _reloadPending |= applyLatest;
+                return _reloadTask;
+            }
+
+            _reloadTask = Task.Run(ReloadAsync);
+            return _reloadTask;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        while (true)
+        {
+            try
+            {
+                await _clientHolder.Set(Configuration);
+                await Indexer.Index();
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Failed to update the Meilisearch index after connecting");
+            }
+
+            lock (_reloadLock)
+            {
+                if (!_reloadPending)
+                {
+                    _reloadTask = null;
+                    return;
+                }
+
+                _reloadPending = false;
+            }
+
+            _logger.LogInformation("Reloading Meilisearch again for a change made during the last reload");
+        }
     }
 
 

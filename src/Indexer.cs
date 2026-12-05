@@ -16,7 +16,6 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
     private const double MinimumItemRatio = 0.1;
 
     private static readonly TimeSpan TaskTimeout = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan TaskPollInterval = TimeSpan.FromSeconds(1);
 
     private readonly SemaphoreSlim _indexLock = new(1, 1);
 
@@ -29,6 +28,11 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
     private HashSet<Guid>? _updatedDuringReindex;
 
     public ConcurrentDictionary<string, string> Status { get; } = new();
+
+    /// <summary>
+    /// How often a Meilisearch task is checked while waiting for it to finish.
+    /// </summary>
+    protected virtual TimeSpan TaskPollInterval => TimeSpan.FromSeconds(1);
 
     public async Task Index()
     {
@@ -199,7 +203,7 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
             }
 
             var previousCount = Plugin.Instance?.Configuration.LastIndexedItemCount ?? 0;
-            SaveLastIndexedItemCount(items.Count);
+            Plugin.Instance?.SaveLastIndexedItemCount(items.Count);
 
             if (items.Count < previousCount * MinimumItemRatio)
             {
@@ -321,7 +325,7 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
         logger.LogInformation("Rebuilt Meilisearch index {INDEX}", index.Uid);
     }
 
-    private static async Task AddDocuments(
+    private async Task AddDocuments(
         MeilisearchClient client, Index index, IReadOnlyCollection<MeilisearchItem> items)
     {
         foreach (var task in await index.AddDocumentsInBatchesAsync(items, batchSize: BatchSize, primaryKey: "guid"))
@@ -342,10 +346,10 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
         }
     }
 
-    private static Task WaitForTask(MeilisearchClient client, TaskInfo task, bool requireSuccess = true)
+    private Task WaitForTask(MeilisearchClient client, TaskInfo task, bool requireSuccess = true)
         => WaitForTask(client, task.TaskUid, requireSuccess);
 
-    private static async Task WaitForTask(MeilisearchClient client, int taskUid, bool requireSuccess = true)
+    private async Task WaitForTask(MeilisearchClient client, int taskUid, bool requireSuccess = true)
     {
         var result = await client.WaitForTaskAsync(
             taskUid, TaskTimeout.TotalMilliseconds, (int)TaskPollInterval.TotalMilliseconds);
@@ -355,18 +359,6 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
                 $"Meilisearch task {taskUid} ({result.Type}) {result.Status}: " +
                 result.Error?.GetValueOrDefault("message"));
         }
-    }
-
-    private static void SaveLastIndexedItemCount(int count)
-    {
-        var plugin = Plugin.Instance;
-        if (plugin == null || plugin.Configuration.LastIndexedItemCount == count)
-        {
-            return;
-        }
-
-        plugin.Configuration.LastIndexedItemCount = count;
-        plugin.SaveConfiguration();
     }
 
     /// <summary>
