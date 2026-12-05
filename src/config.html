@@ -134,6 +134,15 @@
                         a value below the one-typo setting counts as that setting. Saving a change reindexes.
                     </div>
                 </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="ItemLinkBaseUrl">Jellyfin URL for item links</label>
+                    <input id="ItemLinkBaseUrl" is="emby-input" name="ItemLinkBaseUrl" type="url" placeholder="https://jellyfin.example.com"/>
+                    <div class="fieldDescription">
+                        The address Jellyfin is reached at. Each indexed item then gets a "url" field linking to its
+                        page, for tools that search Meilisearch directly, such as SearXNG. Leave empty for no links.
+                        Saving a change reindexes.
+                    </div>
+                </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label class="emby-checkbox-label">
                         <input id="Debug" is="emby-checkbox" name="Debug" type="checkbox"/>
@@ -207,6 +216,7 @@
                         document.querySelector('#MinimumRankingScore').value = config.MinimumRankingScore;
                         document.querySelector('#MinWordSizeForOneTypo').value = config.MinWordSizeForOneTypo;
                         document.querySelector('#MinWordSizeForTwoTypos').value = config.MinWordSizeForTwoTypos;
+                        document.querySelector('#ItemLinkBaseUrl').value = config.ItemLinkBaseUrl || '';
                         Dashboard.hideLoadingMsg();
                     });
                     updateStatus('status');
@@ -228,6 +238,7 @@
                         config.MinimumRankingScore = parseInt(document.querySelector('#MinimumRankingScore').value, 10);
                         config.MinWordSizeForOneTypo = parseInt(document.querySelector('#MinWordSizeForOneTypo').value, 10);
                         config.MinWordSizeForTwoTypos = parseInt(document.querySelector('#MinWordSizeForTwoTypos').value, 10);
+                        config.ItemLinkBaseUrl = document.querySelector('#ItemLinkBaseUrl').value.trim();
                         ApiClient.updatePluginConfiguration(id, config).then(result => {
                             Dashboard.processPluginConfigurationUpdateResult(result);
                         });

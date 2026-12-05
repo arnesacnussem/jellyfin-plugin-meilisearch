@@ -152,6 +152,16 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
     }
 
     /// <summary>
+    /// Links to items' pages in Jellyfin's web client, from the configuration last connected with. Null when no
+    /// Jellyfin address is configured.
+    /// </summary>
+    public ItemLinks? GetItemLinks()
+    {
+        var baseUrl = _lastConfiguration?.GetItemLinkBaseUrl();
+        return baseUrl == null ? null : new ItemLinks(baseUrl, applicationHost.SystemId);
+    }
+
+    /// <summary>
     /// Enqueues the plugin's index settings, with the typo tolerance of the configuration last connected with.
     /// Returns the enqueued tasks so callers can wait for them. All settings are applied every time, since a rebuilt
     /// index starts with none of them.
@@ -168,7 +178,7 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
                 ["communityRating", "criticRating"]
             ),
             await index.UpdateSearchableAttributesAsync(SearchableAttributes),
-            await index.UpdateDisplayedAttributesAsync(SearchableAttributes.Concat(["guid", "type"])),
+            await index.UpdateDisplayedAttributesAsync(SearchableAttributes.Concat(["guid", "type", "url"])),
             // Set ranking rules to add critic rating
             await index.UpdateRankingRulesAsync(
                 [
