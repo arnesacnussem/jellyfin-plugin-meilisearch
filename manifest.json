@@ -9,6 +9,14 @@
         "imageUrl": "https://raw.githubusercontent.com/meilisearch/meilisearch/refs/heads/main/assets/meilisearch-logo-dark.svg",
         "versions": [
             {
+                "version": "1.12.1.9",
+                "changelog": "\n- [7509552] fix: leave missing episodes out of the index, add typo tolerance settings (#155)",
+                "targetAbi": "12.0.0.0",
+                "sourceUrl": "https://github.com/arnesacnussem/jellyfin-plugin-meilisearch/releases/download/1.12.1.9/meilisearch_1.12.1.9.zip",
+                "checksum": "3e2ff72da56936a98fd38968ae5bea78",
+                "timestamp": "2026-12-05T13:33:15Z"
+            },
+            {
                 "version": "1.12.1.8",
                 "changelog": "\n- [a746f6d] fix: scope library searches to all descendants, apply every config change, add tests (#154)\n- [e69cc32] fix: report failed searches instead of returning no results (#153)\n- [b65577f] feat: setting for a minimum ranking score (#151)\n- [619cbe7] fix: follow-ups to indexing items as they change\n- [1604227] feat: index items as they are added or updated (#146)\n- [0cbfd94] fix: follow-ups to the configurable search timeout\n- [4e4a8f5] feat: configurable search timeout (#147)",
                 "targetAbi": "12.0.0.0",
