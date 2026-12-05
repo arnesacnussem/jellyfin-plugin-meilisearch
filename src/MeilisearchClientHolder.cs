@@ -1,6 +1,9 @@
-﻿using System.Net.Http.Headers;
+﻿using System.Globalization;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using MediaBrowser.Controller;
 using Meilisearch;
 using Microsoft.Extensions.Logging;
@@ -15,6 +18,9 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
         "name", "sortName", "artists", "albumArtists", "originalTitle", "productionYear", "seriesName", "genres",
         "tags", "studios", "overview", "path", "tagline"
     ];
+
+    // Meilisearch index uids allow only these characters.
+    private static readonly Regex InvalidIndexUidCharacters = new("[^A-Za-z0-9_-]", RegexOptions.Compiled);
 
     private readonly SemaphoreSlim _reconnectLock = new(1, 1);
     private static readonly HttpClient SwapHttpClient = new();
@@ -118,11 +124,31 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
 
     private async Task<Index> GetIndex(MeilisearchClient meilisearch, string? configuredIndexName)
     {
-        var sanitizedConfigName = applicationHost.FriendlyName.Replace(" ", "-");
-        var indexName = string.IsNullOrEmpty(configuredIndexName) ? sanitizedConfigName : configuredIndexName;
+        var indexName = string.IsNullOrEmpty(configuredIndexName)
+            ? GetDefaultIndexName(applicationHost.FriendlyName)
+            : configuredIndexName;
         var index = meilisearch.Index(indexName);
         await ApplySettingsAsync(index);
         return index;
+    }
+
+    /// <summary>
+    /// The server name made into a valid index uid: accents are dropped ("Küche" becomes "Kuche"), then every
+    /// character Meilisearch does not allow is replaced by "-", so "Kilian's Server" becomes "Kilian-s-Server".
+    /// </summary>
+    public static string GetDefaultIndexName(string? serverName)
+    {
+        var withoutAccents = new StringBuilder();
+        foreach (var c in (serverName ?? string.Empty).Normalize(NormalizationForm.FormD))
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
+            {
+                withoutAccents.Append(c);
+            }
+        }
+
+        var name = InvalidIndexUidCharacters.Replace(withoutAccents.ToString(), "-");
+        return name.Length == 0 ? "jellyfin" : name;
     }
 
     /// <summary>
@@ -133,7 +159,7 @@ public class MeilisearchClientHolder(ILogger<MeilisearchClientHolder> logger, IS
         return
         [
             await index.UpdateFilterableAttributesAsync(
-                ["type", "parentId", "isFolder"]
+                ["type", "parentId", "isFolder", "mediaType", "ancestorIds"]
             ),
             await index.UpdateSortableAttributesAsync(
                 ["communityRating", "criticRating"]

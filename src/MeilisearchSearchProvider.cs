@@ -59,9 +59,16 @@ public class MeilisearchSearchProvider : IExternalSearchProvider
             yield break;
         }
 
-        var filter = BuildFilter(query);
+        var includeTypes = ResolveIncludeTypes(query);
+        if (includeTypes is { Count: 0 })
+        {
+            // Only types that are never indexed were asked for. Jellyfin's own search answers for them.
+            yield break;
+        }
+
+        var filter = BuildFilter(query, includeTypes);
         var searchPeopleByName = Plugin.Instance?.Configuration.SearchPeopleByNameOnly ?? false;
-        var attributesToSearchOn = searchPeopleByName ? ResolveAttributesToSearchOn(query) : null;
+        var attributesToSearchOn = searchPeopleByName ? ResolveAttributesToSearchOn(includeTypes) : null;
         var limit = query.Limit ?? 50;
         var matchingStrategy = Plugin.Instance?.Configuration.MatchingStrategy ?? "last";
 
@@ -180,89 +187,58 @@ public class MeilisearchSearchProvider : IExternalSearchProvider
         return results;
     }
 
-    private static string? BuildFilter(SearchProviderQuery query)
+    /// <summary>
+    /// Builds the Meilisearch filter. Item types, media types and the parent each narrow the search further.
+    /// </summary>
+    internal static string? BuildFilter(SearchProviderQuery query, IReadOnlyList<string>? includeTypes)
     {
         var parts = new List<string>();
 
-        var includeTypes = ResolveTypes(query);
-        if (includeTypes.Count > 0)
+        if (includeTypes != null)
         {
-            // Escape and join as: (type = "A" OR type = "B")
-            var typeConditions = new List<string>(includeTypes.Count);
-            foreach (var t in includeTypes)
-            {
-                typeConditions.Add($"type = \"{t}\"");
-            }
-
-            parts.Add($"({string.Join(" OR ", typeConditions)})");
+            parts.Add(AnyOf("type", includeTypes));
         }
-        else if (query.ExcludeItemTypes.Length > 0)
+        else
         {
-            // No include constraints — emit explicit != clauses for each excluded type.
+            // Excluded types count only when no types were asked for.
             foreach (var typeName in TypeHelper.MapTypeKeys(query.ExcludeItemTypes))
             {
                 parts.Add($"type != \"{typeName}\"");
             }
         }
 
-        if (query.ParentId.HasValue && query.ParentId.Value != Guid.Empty)
+        if (query.MediaTypes.Length > 0)
         {
-            parts.Add($"parentId = \"{query.ParentId.Value}\"");
+            parts.Add(AnyOf("mediaType", query.MediaTypes.Select(m => m.ToString())));
+        }
+
+        // The parent scopes the search to everything beneath it, however deep. Artists alone are the exception:
+        // they are not stored beneath a library, and Jellyfin narrows them to the parent's artists itself.
+        if (query.ParentId.HasValue && query.ParentId.Value != Guid.Empty
+            && query.IncludeItemTypes is not [BaseItemKind.MusicArtist])
+        {
+            parts.Add($"ancestorIds = \"{query.ParentId.Value}\"");
         }
 
         return parts.Count == 0 ? null : string.Join(" AND ", parts);
     }
 
+    private static string AnyOf(string attribute, IEnumerable<string> values) =>
+        $"({string.Join(" OR ", values.Select(v => $"{attribute} = \"{v}\""))})";
+
     /// <summary>
     /// Restricts a search for people alone to the name fields. A person's overview is their biography, so searching it
     /// matches anyone whose biography contains the term ("one of seven children") instead of people with that name.
     /// </summary>
-    private static string[]? ResolveAttributesToSearchOn(SearchProviderQuery query)
-    {
-        var types = ResolveTypes(query);
-        if (types.Count > 0 && types.All(t => t == PersonTypeKey))
-        {
-            return PersonSearchAttributes;
-        }
+    internal static string[]? ResolveAttributesToSearchOn(IReadOnlyList<string>? includeTypes) =>
+        includeTypes is { Count: > 0 } && includeTypes.All(t => t == PersonTypeKey) ? PersonSearchAttributes : null;
 
-        return null;
-    }
-
-    private static IReadOnlyList<string> ResolveTypes(SearchProviderQuery query)
-    {
-        var kinds = new HashSet<BaseItemKind>();
-
-        foreach (var kind in query.IncludeItemTypes)
-        {
-            kinds.Add(kind);
-        }
-
-        foreach (var mediaType in query.MediaTypes)
-        {
-            foreach (var kind in MapMediaTypeToItemKinds(mediaType))
-            {
-                kinds.Add(kind);
-            }
-        }
-
-        if (kinds.Count > 0)
-        {
-            foreach (var excluded in query.ExcludeItemTypes)
-            {
-                kinds.Remove(excluded);
-            }
-        }
-
-        return new List<string>(TypeHelper.MapTypeKeys(kinds));
-    }
-
-    private static BaseItemKind[] MapMediaTypeToItemKinds(MediaType mediaType) =>
-        mediaType switch
-        {
-            MediaType.Video => [BaseItemKind.Movie, BaseItemKind.Episode, BaseItemKind.Video, BaseItemKind.MusicVideo],
-            MediaType.Audio => [BaseItemKind.Audio, BaseItemKind.MusicAlbum, BaseItemKind.MusicArtist],
-            MediaType.Photo => [BaseItemKind.Photo],
-            MediaType.Book => [BaseItemKind.Book, BaseItemKind.AudioBook],
-            _ => []
-        };
+    /// <summary>
+    /// The indexed type names of the requested item types, or null when any type may match. Empty when only types
+    /// that are never indexed were requested.
+    /// </summary>
+    internal static IReadOnlyList<string>? ResolveIncludeTypes(SearchProviderQuery query) =>
+        query.IncludeItemTypes.Length == 0
+            ? null
+            : TypeHelper.MapTypeKeys(query.IncludeItemTypes).Distinct().ToList();
 }

@@ -28,7 +28,8 @@ public class Controller(MeilisearchClientHolder clientHolder) : ControllerBase
     [HttpGet("reconnect")]
     public async Task<ActionResult> Reconnect()
     {
-        if (!clientHolder.Ok) await Plugin.Instance!.TryCreateMeilisearchClient();
+        // A reload that is already running reconnects too, so it is joined rather than run again.
+        if (!clientHolder.Ok) await Plugin.Instance!.TryCreateMeilisearchClient(applyLatest: false);
         return await GetStatus();
     }
 
