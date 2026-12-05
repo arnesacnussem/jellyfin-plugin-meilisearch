@@ -22,14 +22,15 @@ public class BatchingQueueTests
     [Fact]
     public async Task MergesDuplicatesIntoOneBatch()
     {
+        // Queued before the worker starts, so a slow test thread cannot split them into two batches.
         var queue = new TestQueue();
-        await queue.StartAsync(CancellationToken.None);
-
         queue.Add(1);
         queue.Add(2);
         queue.Add(1);
         queue.Add(3);
-        await queue.StopAsync(CancellationToken.None);
+
+        await queue.StartAsync(CancellationToken.None);
+        await queue.StopAsync(CancellationToken.None).WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         var batch = Assert.Single(queue.Batches);
         Assert.Equal([1, 2, 3], batch.Order());
@@ -50,14 +51,14 @@ public class BatchingQueueTests
     [Fact]
     public async Task SplitsLargeBatches()
     {
+        // Queued before the worker starts, so the batches are cut by size alone, not by when items arrive.
         var queue = new TestQueue();
-        await queue.StartAsync(CancellationToken.None);
-
         foreach (var i in Enumerable.Range(0, 5001))
         {
             queue.Add(i);
         }
 
+        await queue.StartAsync(CancellationToken.None);
         await queue.StopAsync(CancellationToken.None).WaitAsync(Timeout, TestContext.Current.CancellationToken);
 
         Assert.Equal([5000, 1], queue.Batches.Select(b => b.Length));
