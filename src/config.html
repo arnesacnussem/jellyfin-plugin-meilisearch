@@ -109,6 +109,14 @@
                         Searches normally take milliseconds. 1 to 60 seconds, default 5.
                     </div>
                 </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="MinimumRankingScore">Minimum ranking score</label>
+                    <input id="MinimumRankingScore" is="emby-input" name="MinimumRankingScore" type="number" min="0" max="99" step="1" required/>
+                    <div class="fieldDescription">
+                        Leaves out weak matches ranked below this score. 0 to 99, 0 keeps every result. When nothing
+                        is left, Jellyfin searches its own database. Needs Meilisearch 1.9 or newer.
+                    </div>
+                </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label class="emby-checkbox-label">
                         <input id="Debug" is="emby-checkbox" name="Debug" type="checkbox"/>
@@ -179,6 +187,7 @@
                         document.querySelector('#MatchingStrategy').value = config.MatchingStrategy || 'last';
                         document.querySelector('#SearchPeopleByNameOnly').checked = config.SearchPeopleByNameOnly;
                         document.querySelector('#SearchTimeoutSeconds').value = config.SearchTimeoutSeconds;
+                        document.querySelector('#MinimumRankingScore').value = config.MinimumRankingScore;
                         Dashboard.hideLoadingMsg();
                     });
                     updateStatus('status');
@@ -197,6 +206,7 @@
                         // The input's min, max, step and required stop the form from submitting a value out of range,
                         // and the browser tells the admin why.
                         config.SearchTimeoutSeconds = parseInt(document.querySelector('#SearchTimeoutSeconds').value, 10);
+                        config.MinimumRankingScore = parseInt(document.querySelector('#MinimumRankingScore').value, 10);
                         ApiClient.updatePluginConfiguration(id, config).then(result => {
                             Dashboard.processPluginConfigurationUpdateResult(result);
                         });
