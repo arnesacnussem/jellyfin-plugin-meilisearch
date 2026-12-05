@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Meilisearch;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Logging;
@@ -25,14 +26,17 @@ public class MeilisearchSearchProvider : IExternalSearchProvider
     private static readonly string PersonTypeKey = TypeHelper.MapTypeKeys([BaseItemKind.Person]).Single();
 
     private readonly MeilisearchClientHolder _clientHolder;
+    private readonly ILibraryManager _libraryManager;
     private readonly ILogger<MeilisearchSearchProvider> _logger;
     private long _pausedUntilTicks;
 
     public MeilisearchSearchProvider(
         MeilisearchClientHolder clientHolder,
+        ILibraryManager libraryManager,
         ILogger<MeilisearchSearchProvider> logger)
     {
         _clientHolder = clientHolder;
+        _libraryManager = libraryManager;
         _logger = logger;
     }
 
@@ -185,7 +189,7 @@ public class MeilisearchSearchProvider : IExternalSearchProvider
         return results;
     }
 
-    private static string? BuildFilter(SearchProviderQuery query)
+    private string? BuildFilter(SearchProviderQuery query)
     {
         var parts = new List<string>();
 
@@ -210,13 +214,43 @@ public class MeilisearchSearchProvider : IExternalSearchProvider
             }
         }
 
-        if (query.ParentId.HasValue && query.ParentId.Value != Guid.Empty)
+        var ancestorIds = ResolveAncestorIds(query.ParentId);
+        if (ancestorIds.Count > 0)
         {
             // The whole subtree, not only direct children: an episode is under its season, series and library.
-            parts.Add($"ancestorIds = \"{query.ParentId.Value}\"");
+            var quotedIds = ancestorIds.Select(id => $"\"{id}\"");
+            parts.Add($"ancestorIds IN [{string.Join(", ", quotedIds)}]");
         }
 
         return parts.Count == 0 ? null : string.Join(" AND ", parts);
+    }
+
+    /// <summary>
+    /// The ids an item must have among its ancestors to be inside the search's parent. A view stands for its library.
+    /// Returns none when Meilisearch can't narrow the search, and Jellyfin then applies the parent itself.
+    /// </summary>
+    private List<Guid> ResolveAncestorIds(Guid? parentId)
+    {
+        if (!parentId.HasValue || parentId.Value == Guid.Empty)
+        {
+            return [];
+        }
+
+        var parent = _libraryManager.GetItemById(parentId.Value);
+        if (parent is null)
+        {
+            return [parentId.Value];
+        }
+
+        var ancestorIds = parent.GetIdsForAncestorQuery().ToList();
+
+        // A view without a library (grouped views, Live TV) only gives its own id, which no item has as an ancestor.
+        if (parent is UserView && ancestorIds.Count == 1 && ancestorIds[0] == parent.Id)
+        {
+            return [];
+        }
+
+        return ancestorIds;
     }
 
     /// <summary>
