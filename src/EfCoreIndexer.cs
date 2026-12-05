@@ -16,14 +16,15 @@ public class EfCoreIndexer(
     {
         await using var context = await dbProvider.DbContextFactory!.CreateDbContextAsync();
 
+        // Virtual items, such as missing episodes and seasons, are left out, as Jellyfin's own search leaves them out.
         var query = context.BaseItems
             .AsNoTracking()
-            .Where(x => x.Type != null && includedTypes.Contains(x.Type));
+            .Where(x => x.Type != null && includedTypes.Contains(x.Type) && !x.IsVirtualItem);
 
         // Read apart from the items: joined in, every item's columns would come back once per ancestor.
         var ancestorQuery = context.AncestorIds
             .AsNoTracking()
-            .Where(a => a.Item.Type != null && includedTypes.Contains(a.Item.Type));
+            .Where(a => a.Item.Type != null && includedTypes.Contains(a.Item.Type) && !a.Item.IsVirtualItem);
 
         if (ids != null)
         {

@@ -78,9 +78,9 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
     }
 
     /// <summary>
-    /// Adds or replaces the documents of changed items, read from the database. Items that are no longer in
-    /// the database or are not indexed are skipped. Updates made while a full reindex is running are applied
-    /// again once it has written its documents.
+    /// Adds or replaces the documents of changed items, read from the database. The documents of items that are
+    /// no longer indexed, such as an episode that became a missing one, are removed. Updates made while a full
+    /// reindex is running are applied again once it has written its documents.
     /// </summary>
     /// <returns>The number of documents sent to Meilisearch.</returns>
     public async Task<int> Update(IReadOnlyCollection<Guid> ids)
@@ -104,6 +104,12 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
                 // The tasks are checked in the background, so a failed one is still logged.
                 var tasks = await index.AddDocumentsInBatchesAsync(items, batchSize: BatchSize, primaryKey: "guid");
                 _ = LogFailedTasks(client, tasks, items.Count);
+            }
+
+            var notIndexed = NotIndexed(ids, items);
+            if (notIndexed.Length > 0)
+            {
+                _ = LogFailedTasks(client, [await index.DeleteDocumentsAsync(notIndexed)], notIndexed.Length);
             }
 
             return items.Count;
@@ -138,6 +144,16 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
         return await task;
     }
 
+    /// <summary>
+    /// The ids among <paramref name="ids"/> the database read did not return: deleted, virtual or of a type
+    /// that is not indexed. Removing their documents is a no-op for those that never had one.
+    /// </summary>
+    private static string[] NotIndexed(IEnumerable<Guid> ids, IEnumerable<MeilisearchItem> items)
+    {
+        var read = items.Select(i => i.Guid).ToHashSet();
+        return [.. ids.Select(id => id.ToString()).Where(id => !read.Contains(id)).Distinct()];
+    }
+
     private async Task LogFailedTasks(MeilisearchClient client, IEnumerable<TaskInfo> tasks, int count)
     {
         try
@@ -149,7 +165,7 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
         }
         catch (Exception e)
         {
-            logger.LogWarning(e, "Meilisearch did not apply the update of {COUNT} items", count);
+            logger.LogWarning(e, "Meilisearch did not apply a change to {COUNT} items", count);
         }
     }
 
@@ -233,44 +249,16 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
                 }
             }
 
-            // Items changed after the database read went into the old index, which the rebuild replaced, or were
-            // overwritten by the older documents from the read.
-            Guid[] updated;
-            lock (_reindexChangesLock)
+            // Taking the turn of an update first: a concurrent update could otherwise read newer data than the
+            // replay and be overwritten or deleted by it. Updates queued after the snapshot wait for the replay.
+            await _changeLock.WaitAsync();
+            try
             {
-                updated = [.. _updatedDuringReindex!];
-                _updatedDuringReindex = null;
+                await ReplayChangesDuringReindex(meilisearchClient, index);
             }
-
-            if (updated.Length > 0)
+            finally
             {
-                try
-                {
-                    var changedItems = await GetItems(TypeHelper.TypeFullNames, updated);
-                    if (changedItems.Count > 0)
-                    {
-                        await AddDocuments(meilisearchClient, index, changedItems);
-                    }
-                }
-                catch (Exception e)
-                {
-                    // The removals below must still be applied, or deleted items come back with this reindex.
-                    logger.LogWarning(e,
-                        "Failed to apply {COUNT} updates made during the reindex; they wait for the next one",
-                        updated.Length);
-                }
-            }
-
-            string[] removed;
-            lock (_reindexChangesLock)
-            {
-                removed = [.. _removedDuringReindex!];
-                _removedDuringReindex = null;
-            }
-
-            if (removed.Length > 0)
-            {
-                await WaitForTask(meilisearchClient, await index.DeleteDocumentsAsync(removed));
+                _changeLock.Release();
             }
 
             logger.LogInformation("Upload {COUNT} items to Meilisearch", items.Count);
@@ -289,6 +277,58 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
     }
 
     /// <summary>
+    /// Applies the updates and removals made while a full reindex ran. Items changed after its database read
+    /// went into the old index, which the rebuild replaced, or were overwritten by the older documents from
+    /// the read.
+    /// </summary>
+    private async Task ReplayChangesDuringReindex(MeilisearchClient client, Index index)
+    {
+        Guid[] updated;
+        lock (_reindexChangesLock)
+        {
+            updated = [.. _updatedDuringReindex!];
+            _updatedDuringReindex = null;
+        }
+
+        if (updated.Length > 0)
+        {
+            try
+            {
+                var changedItems = await GetItems(TypeHelper.TypeFullNames, updated);
+                if (changedItems.Count > 0)
+                {
+                    await AddDocuments(client, index, changedItems);
+                }
+
+                var notIndexed = NotIndexed(updated, changedItems);
+                if (notIndexed.Length > 0)
+                {
+                    await WaitForTask(client, await index.DeleteDocumentsAsync(notIndexed));
+                }
+            }
+            catch (Exception e)
+            {
+                // The removals below must still be applied, or deleted items come back with this reindex.
+                logger.LogWarning(e,
+                    "Failed to apply {COUNT} updates made during the reindex; they wait for the next one",
+                    updated.Length);
+            }
+        }
+
+        string[] removed;
+        lock (_reindexChangesLock)
+        {
+            removed = [.. _removedDuringReindex!];
+            _removedDuringReindex = null;
+        }
+
+        if (removed.Length > 0)
+        {
+            await WaitForTask(client, await index.DeleteDocumentsAsync(removed));
+        }
+    }
+
+    /// <summary>
     /// Builds a fresh index from <paramref name="items"/> and swaps it with the live one, so documents of
     /// removed items do not survive a full reindex.
     /// </summary>
@@ -303,7 +343,7 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
             await WaitForTask(client, await client.CreateIndexAsync(tempUid, "guid"));
 
             var temp = client.Index(tempUid);
-            foreach (var task in await MeilisearchClientHolder.ApplySettingsAsync(temp))
+            foreach (var task in await clientHolder.ApplySettingsAsync(temp))
             {
                 await WaitForTask(client, task);
             }

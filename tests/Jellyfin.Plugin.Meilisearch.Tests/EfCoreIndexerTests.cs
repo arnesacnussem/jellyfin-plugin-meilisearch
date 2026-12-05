@@ -20,6 +20,7 @@ public sealed class EfCoreIndexerTests : IDisposable
     private readonly BaseItemEntity _episode;
     private readonly BaseItemEntity _person;
     private readonly BaseItemEntity _notIndexed;
+    private readonly BaseItemEntity _missingEpisode;
 
     public EfCoreIndexerTests()
     {
@@ -39,6 +40,7 @@ public sealed class EfCoreIndexerTests : IDisposable
         });
         _person = _database.Add("Person", "Someone", configure: p => p.Path = "%MetadataPath%/People/S/Someone");
         _notIndexed = _database.Add("Some.Other.Type", "Other", _library);
+        _missingEpisode = _database.Add("Episode", "Not Yet Here", _season, "Video", e => e.IsVirtualItem = true);
     }
 
     public void Dispose() => _database.Dispose();
@@ -51,6 +53,17 @@ public sealed class EfCoreIndexerTests : IDisposable
         Assert.Equal(
             new[] { _library, _folder, _series, _season, _episode, _person }.Select(i => i.Id.ToString()).Order(),
             items.Select(i => i.Guid).Order());
+    }
+
+    [Fact]
+    public async Task LeavesOutMissingItems()
+    {
+        // Missing episodes are virtual items, which Jellyfin's own search leaves out too.
+        var all = await _indexer.Read(TypeHelper.TypeFullNames);
+        var byId = await _indexer.Read(TypeHelper.TypeFullNames, [_missingEpisode.Id, _episode.Id]);
+
+        Assert.DoesNotContain(all, i => i.Guid == _missingEpisode.Id.ToString());
+        Assert.Equal([_episode.Id.ToString()], byId.Select(i => i.Guid));
     }
 
     [Fact]

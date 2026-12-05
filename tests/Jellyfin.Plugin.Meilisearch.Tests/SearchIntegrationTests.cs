@@ -23,6 +23,8 @@ public sealed class SearchIntegrationTests : IAsyncLifetime
     private readonly BaseItemEntity _episode;
     private readonly BaseItemEntity _song;
     private readonly BaseItemEntity _person;
+    private readonly BaseItemEntity _missingEpisode;
+    private readonly BaseItemEntity _harryPotter;
     private MeilisearchClientHolder _holder = null!;
     private MeilisearchSearchProvider _provider = null!;
 
@@ -31,11 +33,15 @@ public sealed class SearchIntegrationTests : IAsyncLifetime
         _meilisearch = meilisearch;
 
         _movies = _database.Add("CollectionFolder", "Movies");
-        _movie = _database.Add("Movie", "The Matrix", _database.Add("Folder", "movies", _movies), "Video");
+        var movieFolder = _database.Add("Folder", "movies", _movies);
+        _movie = _database.Add("Movie", "The Matrix", movieFolder, "Video");
+        _harryPotter = _database.Add("Movie", "Harry Potter", movieFolder, "Video");
 
         _shows = _database.Add("CollectionFolder", "Shows");
         _series = _database.Add("Series", "Matrix Stories", _database.Add("Folder", "shows", _shows));
-        _episode = _database.Add("Episode", "Into the Matrix", _database.Add("Season", "Season 1", _series), "Video");
+        var season = _database.Add("Season", "Season 1", _series);
+        _episode = _database.Add("Episode", "Into the Matrix", season, "Video");
+        _missingEpisode = _database.Add("Episode", "Beyond the Matrix", season, "Video", e => e.IsVirtualItem = true);
 
         var music = _database.Add("CollectionFolder", "Music");
         _song = _database.Add("Audio", "Matrix Theme", _database.Add("Folder", "music", music), "Audio");
@@ -71,6 +77,37 @@ public sealed class SearchIntegrationTests : IAsyncLifetime
         var results = await Search(new SearchProviderQuery { SearchTerm = "matrx", IncludeItemTypes = [BaseItemKind.Movie] });
 
         Assert.Equal(_movie.Id, Assert.Single(results).ItemId);
+    }
+
+    [Fact]
+    public async Task MissingEpisodes_AreNotFound()
+    {
+        var results = await Search(new SearchProviderQuery { SearchTerm = "beyond the matrix" });
+
+        Assert.DoesNotContain(results, r => r.ItemId == _missingEpisode.Id);
+    }
+
+    [Fact]
+    public async Task ShortWordTypos_DoNotMatchByDefault()
+    {
+        // "hary" has four letters; Meilisearch allows a typo from five.
+        var results = await Search(new SearchProviderQuery { SearchTerm = "hary", IncludeItemTypes = [BaseItemKind.Movie] });
+
+        Assert.Empty(results);
+    }
+
+    [Fact]
+    public async Task ShortWordTypos_MatchWithALowerMinimumWordSize()
+    {
+        var holder = await _meilisearch.ConnectAsync(MeilisearchFixture.NewIndexName(), configure: c =>
+            c.MinWordSizeForOneTypo = 4);
+        await MeilisearchFixture.CreateIndexer(_database, holder).Index();
+        var provider = new MeilisearchSearchProvider(holder, NullLogger<MeilisearchSearchProvider>.Instance);
+
+        var results = await Search(
+            new SearchProviderQuery { SearchTerm = "hary", IncludeItemTypes = [BaseItemKind.Movie] }, provider);
+
+        Assert.Equal(_harryPotter.Id, Assert.Single(results).ItemId);
     }
 
     [Fact]
@@ -183,10 +220,10 @@ public sealed class SearchIntegrationTests : IAsyncLifetime
 
     private static Guid[] Ids(params BaseItemEntity[] items) => [.. items.Select(i => i.Id).Order()];
 
-    private async Task<List<SearchResult>> Search(SearchProviderQuery query)
+    private async Task<List<SearchResult>> Search(SearchProviderQuery query, MeilisearchSearchProvider? provider = null)
     {
         var results = new List<SearchResult>();
-        await foreach (var result in _provider.SearchAsync(query, TestContext.Current.CancellationToken))
+        await foreach (var result in (provider ?? _provider).SearchAsync(query, TestContext.Current.CancellationToken))
         {
             results.Add(result);
         }

@@ -75,9 +75,12 @@ public class Plugin : BasePlugin<Config>, IHasWebPages
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var config = (Config)configuration;
+        // Typo tolerance is an index setting, applied on connecting and to every rebuilt index. Reloading applies it
+        // in turn with any reindex already running, which would otherwise swap in an index with the old setting.
         var skipReload = Configuration.Url == config.Url
                          && Configuration.ApiKey == config.ApiKey
-                         && Configuration.IndexName == config.IndexName;
+                         && Configuration.IndexName == config.IndexName
+                         && Configuration.GetEffectiveMinWordSizesForTypos() == config.GetEffectiveMinWordSizesForTypos();
 
         lock (_configurationLock)
         {
