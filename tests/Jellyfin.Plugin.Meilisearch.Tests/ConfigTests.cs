@@ -25,6 +25,7 @@ public class ConfigTests
         Assert.Null(config.GetRankingScoreThreshold());
         Assert.Equal("last", config.MatchingStrategy);
         Assert.Equal((5, 9), config.GetEffectiveMinWordSizesForTypos());
+        Assert.Null(config.GetItemLinkBaseUrl());
     }
 
     [Theory]
@@ -43,6 +44,26 @@ public class ConfigTests
         var config = new Config { MinWordSizeForOneTypo = oneTypo, MinWordSizeForTwoTypos = twoTypos };
 
         Assert.Equal((expectedOne, expectedTwo), config.GetEffectiveMinWordSizesForTypos());
+    }
+
+    [Theory]
+    [InlineData("https://jellyfin.example.com", "https://jellyfin.example.com")]
+    [InlineData(" https://jellyfin.example.com/ ", "https://jellyfin.example.com")]
+    [InlineData("http://192.168.1.10:8096", "http://192.168.1.10:8096")]
+    [InlineData("https://example.com/jellyfin/", "https://example.com/jellyfin")]
+    // Copied from the browser's address bar.
+    [InlineData("https://jellyfin.example.com/web/#/home", "https://jellyfin.example.com")]
+    [InlineData("https://example.com/jellyfin/web/index.html#!/home.html", "https://example.com/jellyfin")]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData("jellyfin.example.com", null)]
+    [InlineData("ftp://jellyfin.example.com", null)]
+    [InlineData("/jellyfin", null)]
+    public void ItemLinkBaseUrl_IsTheAddressBeforeTheWebClient(string configured, string? expected)
+    {
+        var config = new Config { ItemLinkBaseUrl = configured };
+
+        Assert.Equal(expected, config.GetItemLinkBaseUrl());
     }
 
     [Theory]
