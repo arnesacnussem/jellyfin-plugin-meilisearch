@@ -89,6 +89,27 @@ public sealed class IndexerIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Documents_LinkToTheItemPage_WhenAJellyfinUrlIsSet()
+    {
+        var holder = await _meilisearch.ConnectAsync(_indexName, configure: c =>
+            c.ItemLinkBaseUrl = "https://jellyfin.example.com/web/#/home");
+        await MeilisearchFixture.CreateIndexer(_database, holder).Index();
+
+        var hit = Assert.Single((await SearchAsync("matrix")).Hits);
+        Assert.Equal(
+            $"https://jellyfin.example.com/web/#/details?id={_movie.Id:N}&serverId={TestServerHost.SystemId}",
+            hit.Url);
+    }
+
+    [Fact]
+    public async Task Documents_HaveNoLink_ByDefault()
+    {
+        await _indexer.Index();
+
+        Assert.Null(Assert.Single((await SearchAsync("matrix")).Hits).Url);
+    }
+
+    [Fact]
     public async Task FullReindex_RemovesDocumentsOfDeletedItems()
     {
         await _indexer.Index();
@@ -231,6 +252,10 @@ public sealed class IndexerIntegrationTests : IAsyncLifetime
 
     private static string[] Ids(params BaseItemEntity[] items) => [.. items.Select(i => i.Id.ToString()).Order()];
 
+    private Task<ISearchable<Document>> SearchAsync(string query) =>
+        _meilisearch.Client.Index(_indexName).SearchAsync<Document>(
+            query, cancellationToken: TestContext.Current.CancellationToken);
+
     private async Task<string[]> DocumentIds()
     {
         var documents = await _meilisearch.Client.Index(_indexName).GetDocumentsAsync<Document>(
@@ -270,5 +295,8 @@ public sealed class IndexerIntegrationTests : IAsyncLifetime
 
         [JsonPropertyName("name")]
         public string? Name { get; set; }
+
+        [JsonPropertyName("url")]
+        public string? Url { get; set; }
     }
 }

@@ -29,6 +29,8 @@ public abstract class Indexer(MeilisearchClientHolder clientHolder, ILogger<Inde
 
     public ConcurrentDictionary<string, string> Status { get; } = new();
 
+    protected MeilisearchClientHolder ClientHolder => clientHolder;
+
     /// <summary>
     /// How often a Meilisearch task is checked while waiting for it to finish.
     /// </summary>

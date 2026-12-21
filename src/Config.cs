@@ -26,6 +26,7 @@ public class Config : BasePluginConfiguration
         MinimumRankingScore = 0;
         MinWordSizeForOneTypo = DefaultMinWordSizeForOneTypo;
         MinWordSizeForTwoTypos = DefaultMinWordSizeForTwoTypos;
+        ItemLinkBaseUrl = string.Empty;
     }
 
     public string ApiKey { get; set; }
@@ -96,6 +97,36 @@ public class Config : BasePluginConfiguration
             ? MinWordSizeForTwoTypos
             : DefaultMinWordSizeForTwoTypos;
         return (oneTypo, Math.Max(oneTypo, twoTypos));
+    }
+
+    /// <summary>
+    /// The address Jellyfin is reached at, such as https://jellyfin.example.com, from which each indexed item gets a
+    /// link to its page, for tools that search the index directly. Empty: items get no link.
+    /// </summary>
+    public string ItemLinkBaseUrl { get; set; }
+
+    /// <summary>
+    /// <see cref="ItemLinkBaseUrl"/> without the web client's path, so an address copied from the browser, such as
+    /// https://jellyfin.example.com/web/#/home, works too. Null when it is empty or not an http or https address.
+    /// </summary>
+    public string? GetItemLinkBaseUrl()
+    {
+        if (!Uri.TryCreate(ItemLinkBaseUrl?.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return null;
+        }
+
+        var baseUrl = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        foreach (var webClientPath in (string[])["/index.html", "/web"])
+        {
+            if (baseUrl.EndsWith(webClientPath, StringComparison.OrdinalIgnoreCase))
+            {
+                baseUrl = baseUrl[..^webClientPath.Length];
+            }
+        }
+
+        return baseUrl;
     }
 
     /// <summary>

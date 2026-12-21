@@ -77,16 +77,17 @@ public class EfCoreIndexer(
             MediaType = x.MediaType
         });
 
+        var links = ClientHolder.GetItemLinks();
         var items = ImmutableList.CreateBuilder<MeilisearchItem>();
         await foreach (var row in rows.AsAsyncEnumerable())
         {
-            items.Add(ToMeilisearchItem(row, ancestors.GetValueOrDefault(row.Id)));
+            items.Add(ToMeilisearchItem(row, ancestors.GetValueOrDefault(row.Id), links));
         }
 
         return items.ToImmutable();
     }
 
-    private static MeilisearchItem ToMeilisearchItem(ItemRow item, List<string>? ancestorIds)
+    private static MeilisearchItem ToMeilisearchItem(ItemRow item, List<string>? ancestorIds, ItemLinks? links)
     {
         return new MeilisearchItem(
             Guid: item.Id.ToString(),
@@ -109,7 +110,8 @@ public class EfCoreIndexer(
             Tagline: item.Tagline,
             SortName: item.SortName,
             MediaType: item.MediaType,
-            AncestorIds: ancestorIds?.ToArray()
+            AncestorIds: ancestorIds?.ToArray(),
+            Url: links?.For(item.Type, item.IsFolder, item.Id)
         );
     }
 
